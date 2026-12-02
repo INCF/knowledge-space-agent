@@ -19,8 +19,11 @@ const App: React.FC = () => {
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isClearing, setIsClearing] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
   const chatContainerRef = useRef<HTMLDivElement>(null);
+  const requestControllerRef = useRef<AbortController | null>(null);
+  const requestIdRef = useRef(0);
 
   useEffect(() => {
     // Clear any stored chat history on app load/refresh
@@ -46,6 +49,18 @@ Try asking me something like:
 
     // Check API health
     checkApiHealth();
+
+    const handleOnline = () => {
+      checkApiHealth();
+    };
+    const handleOffline = () => setIsOnline(false);
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
   }, []);
 
   useEffect(() => {
@@ -90,13 +105,19 @@ Try asking me something like:
     setInputValue('');
     setIsLoading(true);
 
+    const requestId = ++requestIdRef.current;
+    const controller = new AbortController();
+    requestControllerRef.current = controller;
+    const timeoutId = window.setTimeout(() => controller.abort(), 30_000);
+
     try {
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ query })
+        body: JSON.stringify({ query }),
+        signal: controller.signal
       });
 
       if (!response.ok) {
@@ -104,6 +125,7 @@ Try asking me something like:
       }
 
       const data: ChatResponse = await response.json();
+      if (requestId !== requestIdRef.current) return;
 
       const aiMessage: Message = {
         id: (Date.now() + 1).toString(),
@@ -114,27 +136,64 @@ Try asking me something like:
 
       setMessages(prev => [...prev, aiMessage]);
     } catch (error) {
+      if (requestId !== requestIdRef.current) return;
+
       const errorMessage: Message = {
         id: (Date.now() + 1).toString(),
         type: 'error',
-        content: 'Sorry, I encountered an error while processing your request. Please check your connection and try again.',
+        content: controller.signal.aborted
+          ? 'Your request timed out. Please try again with a shorter query.'
+          : 'Sorry, I encountered an error while processing your request. Please check your connection and try again.',
         timestamp: new Date()
       };
       setMessages(prev => [...prev, errorMessage]);
     } finally {
-      setIsLoading(false);
+      window.clearTimeout(timeoutId);
+      if (requestId === requestIdRef.current) {
+        requestControllerRef.current = null;
+        setIsLoading(false);
+      }
     }
   };
 
-  const handleKeyPress = (e: React.KeyboardEvent) => {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       sendMessage();
     }
   };
 
-  const clearChat = () => {
-    setMessages(messages.filter(msg => msg.id === 'welcome'));
+  const clearChat = async () => {
+    requestIdRef.current += 1;
+    requestControllerRef.current?.abort();
+    requestControllerRef.current = null;
+    setIsLoading(false);
+    setIsClearing(true);
+    setMessages(prev => prev.filter(msg => msg.id === 'welcome'));
+
+    try {
+      const response = await fetch('/api/session/reset', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ session_id: 'default' })
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+    } catch (error) {
+      const errorMessage: Message = {
+        id: `clear-error-${Date.now()}`,
+        type: 'error',
+        content: 'Your chat was cleared on this page, but the server session could not be reset. Please try clearing again before continuing.',
+        timestamp: new Date()
+      };
+      setMessages(prev => [...prev, errorMessage]);
+    } finally {
+      setIsClearing(false);
+    }
   };
 
   return (
@@ -159,6 +218,7 @@ Try asking me something like:
                 className="action-btn clear-btn" 
                 onClick={clearChat}
                 title="Clear conversation"
+                disabled={isClearing}
               >
                 <i className="fas fa-broom"></i>
               </button>
@@ -195,14 +255,14 @@ Try asking me something like:
                 placeholder="Ask about neuroscience datasets, brain imaging data, or research topics..."
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
-                onKeyPress={handleKeyPress}
-                disabled={isLoading}
+                onKeyDown={handleKeyDown}
+                disabled={isLoading || isClearing}
               />
               <button 
-                className={`send-button ${isLoading || !inputValue.trim() ? 'disabled' : ''}`}
+                className={`send-button ${isLoading || isClearing || !inputValue.trim() ? 'disabled' : ''}`}
                 type="button" 
                 onClick={sendMessage} 
-                disabled={isLoading || !inputValue.trim()}
+                disabled={isLoading || isClearing || !inputValue.trim()}
               >
                 {isLoading ? (
                   <i className="fas fa-spinner fa-spin"></i>
