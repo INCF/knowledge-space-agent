@@ -294,11 +294,15 @@ def main():
         print("Step 4: Upserting to vector store")
         vector_success = upsert_to_vectorstore(processed_chunks)
         print(f"Vector store upsert result: {vector_success}")
-        
+
+        if not vector_success:
+            print("Vector store upsert failed; skipping BigQuery upsert so chunks remain eligible for retry")
+            return False
+
         print("Step 5: Upserting to BigQuery")
         bq_success = upsert_to_bigquery(new_chunks)
         print(f"BigQuery upsert result: {bq_success}")
-        
+
         success = processed_chunks and vector_success and bq_success
     
     # Step 6: Clean up temporary files on success
