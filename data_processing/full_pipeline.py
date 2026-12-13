@@ -303,7 +303,7 @@ def main():
         bq_success = upsert_to_bigquery(new_chunks)
         print(f"BigQuery upsert result: {bq_success}")
 
-        success = bool(processed_chunks and vector_success and bq_success)
+        success = processed_chunks and vector_success and bq_success
     
     # Step 6: Clean up temporary files on success
     if success:
