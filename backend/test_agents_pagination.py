@@ -127,6 +127,40 @@ class ChatContinuationOffsetTests(unittest.TestCase):
         self.assertEqual(calls[2], ("followup", 23, [f"ds-{i}" for i in range(23, 26)]))
         self.assertEqual(calls[3], ("initial", 1, [f"ds-{i}" for i in range(1, 16)]))
 
+    def test_failed_synthesis_preserves_legacy_state_and_page_size(self):
+        assistant = agents.NeuroscienceAssistant()
+        all_results = _make_datasets(30)
+        assistant.session_memory["legacy"] = {
+            "all_results": all_results,
+            "page": 1,
+            "page_size": 15,
+            "effective_query": "human EEG",
+            "intents": [agents.QueryIntent.DATA_DISCOVERY.value],
+            "last_text": "initial text",
+        }
+        calls = []
+
+        async def flaky_synthesis(query, results, intents, start_number=1, previous_text=""):
+            if len(calls) == 0:
+                calls.append(("fail", start_number, [d["id"] for d in results]))
+                raise RuntimeError("transient synthesis error")
+            calls.append(("ok", start_number, [d["id"] for d in results]))
+            return f"items {start_number}..{start_number + len(results) - 1}"
+
+        async def run():
+            with patch.object(agents, "call_gemini_for_final_synthesis", flaky_synthesis):
+                err_resp = await assistant.handle_chat("legacy", "next 5")
+                retry_resp = await assistant.handle_chat("legacy", "more")
+                return err_resp, retry_resp
+
+        err_resp, retry_resp = asyncio.run(run())
+        self.assertEqual(err_resp, "Unable to process your request. Please try again.")
+        self.assertEqual(calls[0], ("fail", 16, [f"ds-{i}" for i in range(16, 21)]))
+        self.assertEqual(calls[1], ("ok", 16, [f"ds-{i}" for i in range(16, 31)]))
+        self.assertEqual(retry_resp, "items 16..30")
+        self.assertEqual(assistant.session_memory["legacy"]["next_offset"], 30)
+        self.assertEqual(assistant.session_memory["legacy"]["page_size"], 15)
+
 
 if __name__ == "__main__":
     unittest.main()

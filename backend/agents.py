@@ -556,12 +556,12 @@ class NeuroscienceAssistant:
                     synthesis_ok = False
                     text = "Unable to process your request. Please try again."
                 if synthesis_ok:
-                    mem["next_offset"] = start + len(batch)
-                mem.update({
-                    "page_size": page_size,
-                    "last_text": f"{prev_text}\n\n{text}"[-12000:],
-                })
-                self.session_memory[session_id] = mem
+                    mem.update({
+                        "next_offset": start + len(batch),
+                        "page_size": page_size,
+                        "last_text": f"{prev_text}\n\n{text}"[-12000:],
+                    })
+                    self.session_memory[session_id] = mem
                 self.chat_history[session_id].extend([f"User: {query}", f"Assistant: {text}"])
                 if len(self.chat_history[session_id]) > 20:
                     self.chat_history[session_id] = self.chat_history[session_id][-20:]
