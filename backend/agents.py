@@ -539,8 +539,7 @@ class NeuroscienceAssistant:
                 if not all_results:
                     return "There are no earlier results to continue. Ask me for a dataset (e.g., 'human EEG BIDS')."
                 page_size = more_count or mem.get("page_size", 15)
-                page = mem.get("page", 1) + 1
-                start = (page - 1) * page_size
+                start = mem["next_offset"] if "next_offset" in mem else mem.get("page", 1) * mem.get("page_size", 15)
                 batch = all_results[start:start + page_size]
                 if not batch:
                     return "You've reached the end of the results. Try refining the query."
@@ -548,18 +547,21 @@ class NeuroscienceAssistant:
                 effective_query = mem.get("effective_query", "")
                 prev_text = mem.get("last_text", "")
                 
+                synthesis_ok = True
                 try:
                     text = await call_gemini_for_final_synthesis(
                         effective_query, batch, intents, start_number=start + 1, previous_text=prev_text
                     )
                 except Exception:
+                    synthesis_ok = False
                     text = "Unable to process your request. Please try again."
-                mem.update({
-                    "page": page,
-                    "page_size": page_size,
-                    "last_text": f"{prev_text}\n\n{text}"[-12000:],
-                })
-                self.session_memory[session_id] = mem
+                if synthesis_ok:
+                    mem.update({
+                        "next_offset": start + len(batch),
+                        "page_size": page_size,
+                        "last_text": f"{prev_text}\n\n{text}"[-12000:],
+                    })
+                    self.session_memory[session_id] = mem
                 self.chat_history[session_id].extend([f"User: {query}", f"Assistant: {text}"])
                 if len(self.chat_history[session_id]) > 20:
                     self.chat_history[session_id] = self.chat_history[session_id][-20:]
@@ -583,9 +585,11 @@ class NeuroscienceAssistant:
             final_state = await self.graph.ainvoke(initial_state)
             response_text = final_state.get("final_response", "I encountered an unexpected empty response.")
 
+            all_results = final_state.get("all_results", [])
+            initial_count = len(final_state.get("final_results", []))
             self.session_memory[session_id] = {
-                "all_results": final_state.get("all_results", []),
-                "page": 1,
+                "all_results": all_results,
+                "next_offset": initial_count,
                 "page_size": 15,
                 "effective_query": final_state.get("effective_query", initial_state["query"]),
                 "keywords": final_state.get("keywords", []),
