@@ -2,13 +2,16 @@ import React, { useState, useEffect, useRef } from 'react';
 import Logo from './components/Logo';
 import LoadingMessage from './components/LoadingMessage';
 import MessageBubble from './components/MessageBubble';
+import {
+  ChatMessageItem,
+  clearStoredMessages,
+  getOrCreateSessionId,
+  loadStoredMessages,
+  resetSessionId,
+  saveStoredMessages,
+} from './chatStorage';
 
-interface Message {
-  id: string;
-  type: 'user' | 'ai' | 'error';
-  content: string;
-  timestamp: Date;
-}
+type Message = ChatMessageItem;
 
 interface ChatResponse {
   response: string;
@@ -17,38 +20,37 @@ interface ChatResponse {
 
 const App: React.FC = () => {
   const [messages, setMessages] = useState<Message[]>([]);
+  const [sessionId, setSessionId] = useState<string>(() => getOrCreateSessionId(window.localStorage));
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
   const chatContainerRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    // Clear any stored chat history on app load/refresh
-    localStorage.removeItem('chatMessages');
-    localStorage.removeItem('chatHistory');
-    sessionStorage.removeItem('chatMessages');
-    sessionStorage.removeItem('chatHistory');
-    
-    // Add welcome message
-    const welcomeMessage: Message = {
-      id: 'welcome',
-      type: 'ai',
-      content: `Hello! I'm your INCF KnowledgeSpace assistant. I can help you discover and explore neuroscience datasets.
+  const createWelcomeMessage = (): Message => ({
+    id: 'welcome',
+    type: 'ai',
+    content: `Hello! I'm your INCF KnowledgeSpace assistant. I can help you discover and explore neuroscience datasets.
 
 Try asking me something like:
 • "Brain imaging"
 • "EEG data "
 • "fMRI"
 • "cognitive neuroscience"`,
-      timestamp: new Date()
-    };
-    setMessages([welcomeMessage]);
+    timestamp: new Date()
+  });
+
+  useEffect(() => {
+    const stored = loadStoredMessages(window.localStorage);
+    setMessages(stored ?? [createWelcomeMessage()]);
 
     // Check API health
     checkApiHealth();
   }, []);
 
   useEffect(() => {
+    if (messages.length > 0) {
+      saveStoredMessages(window.localStorage, messages);
+    }
     scrollToBottom();
   }, [messages]);
 
@@ -96,7 +98,7 @@ Try asking me something like:
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ query })
+        body: JSON.stringify({ query, session_id: sessionId })
       });
 
       if (!response.ok) {
@@ -134,7 +136,9 @@ Try asking me something like:
   };
 
   const clearChat = () => {
-    setMessages(messages.filter(msg => msg.id === 'welcome'));
+    clearStoredMessages(window.localStorage);
+    setSessionId(resetSessionId(window.localStorage));
+    setMessages([createWelcomeMessage()]);
   };
 
   return (
