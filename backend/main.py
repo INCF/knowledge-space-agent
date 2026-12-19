@@ -44,6 +44,10 @@ class ChatMessage(BaseModel):
         default=False,
         description="If true, clears server-side session history before handling the message",
     )
+    debug: Optional[bool] = Field(
+        default=False,
+        description="If true, includes structured retrieval and timing debug metadata in the response",
+    )
 
 
 class ChatResponse(BaseModel):
@@ -113,18 +117,21 @@ async def health():
 async def chat_endpoint(msg: ChatMessage):
     try:
         start_time = time.time()
-        response_text = await assistant.handle_chat(
+        response_text, debug_trace = await assistant.handle_chat_with_trace(
             session_id=msg.session_id or "default",
             query=msg.query,
             reset=bool(msg.reset),
+            debug=bool(msg.debug),
         )
         process_time = time.time() - start_time
-        metadata = {
+        metadata: Dict[str, Any] = {
             "process_time": process_time,
             "session_id": msg.session_id,
             "timestamp": datetime.utcnow().isoformat(),
             "reset": bool(msg.reset),
         }
+        if msg.debug and debug_trace is not None:
+            metadata["debug"] = debug_trace
         return ChatResponse(response=response_text, metadata=metadata)
     except asyncio.TimeoutError:
         raise HTTPException(

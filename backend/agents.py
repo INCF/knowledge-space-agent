@@ -3,8 +3,9 @@ import os
 import re
 import json
 import asyncio
+from datetime import datetime, timezone
 from enum import Enum
-from typing import Dict, List, Optional, TypedDict, Any
+from typing import Dict, List, Optional, Tuple, TypedDict, Any
 import logging
 
 logger = logging.getLogger("agents")
@@ -501,6 +502,43 @@ async def generate_final_response(state: AgentState) -> AgentState:
     return {**state, "final_response": response}
 
 
+def _build_debug_trace(
+    results: List[Dict[str, Any]],
+    effective_query: str,
+    intents: List[str],
+    start_number: int,
+    started_at: str,
+    completed_at: str,
+) -> Dict[str, Any]:
+    documents = []
+    scores = []
+    for doc in results:
+        excerpt = str(doc.get("description") or doc.get("summary") or doc.get("abstract") or "")
+        if len(excerpt) > 300:
+            excerpt = excerpt[:300] + "..."
+        documents.append({
+            "id": doc.get("id") or doc.get("uri") or doc.get("ks_id"),
+            "title": doc.get("title") or doc.get("name"),
+            "source": doc.get("source"),
+            "excerpt": excerpt,
+        })
+        score = doc.get("score") if "score" in doc else doc.get("rrf_score")
+        if score is not None:
+            scores.append(score)
+
+    return {
+        "retrieved_documents": documents,
+        "retrieval_scores": scores,
+        "effective_query": effective_query,
+        "intents": intents,
+        "start_number": start_number,
+        "timestamps": {
+            "started_at": started_at,
+            "completed_at": completed_at,
+        },
+    }
+
+
 class NeuroscienceAssistant:
     def __init__(self):
         self.chat_history: Dict[str, List[str]] = {}
@@ -526,6 +564,13 @@ class NeuroscienceAssistant:
 
 
     async def handle_chat(self, session_id: str, query: str, reset: bool = False) -> str:
+        text, _ = await self.handle_chat_with_trace(session_id, query, reset=reset, debug=False)
+        return text
+
+    async def handle_chat_with_trace(
+        self, session_id: str, query: str, reset: bool = False, debug: bool = False
+    ) -> Tuple[str, Optional[Dict[str, Any]]]:
+        started_at = datetime.now(timezone.utc).isoformat()
         try:
             if reset:
                 self.reset_session(session_id)
@@ -537,13 +582,13 @@ class NeuroscienceAssistant:
             if more_count is not None or (query.strip().lower() in {"more", "next", "continue", "more please", "show more", "keep going"}):
                 all_results = mem.get("all_results", [])
                 if not all_results:
-                    return "There are no earlier results to continue. Ask me for a dataset (e.g., 'human EEG BIDS')."
+                    return "There are no earlier results to continue. Ask me for a dataset (e.g., 'human EEG BIDS').", None
                 page_size = more_count or mem.get("page_size", 15)
                 page = mem.get("page", 1) + 1
                 start = (page - 1) * page_size
                 batch = all_results[start:start + page_size]
                 if not batch:
-                    return "You've reached the end of the results. Try refining the query."
+                    return "You've reached the end of the results. Try refining the query.", None
                 intents = mem.get("intents", [QueryIntent.DATA_DISCOVERY.value])
                 effective_query = mem.get("effective_query", "")
                 prev_text = mem.get("last_text", "")
@@ -563,7 +608,19 @@ class NeuroscienceAssistant:
                 self.chat_history[session_id].extend([f"User: {query}", f"Assistant: {text}"])
                 if len(self.chat_history[session_id]) > 20:
                     self.chat_history[session_id] = self.chat_history[session_id][-20:]
-                return text
+                trace = (
+                    _build_debug_trace(
+                        batch,
+                        effective_query,
+                        intents,
+                        start + 1,
+                        started_at,
+                        datetime.now(timezone.utc).isoformat(),
+                    )
+                    if debug
+                    else None
+                )
+                return text, trace
 
             initial_state: AgentState = {
                 "session_id": session_id,
@@ -582,23 +639,37 @@ class NeuroscienceAssistant:
             }
             final_state = await self.graph.ainvoke(initial_state)
             response_text = final_state.get("final_response", "I encountered an unexpected empty response.")
+            effective_query = final_state.get("effective_query", initial_state["query"])
+            intents = final_state.get("intents", [QueryIntent.DATA_DISCOVERY.value])
 
             self.session_memory[session_id] = {
                 "all_results": final_state.get("all_results", []),
                 "page": 1,
                 "page_size": 15,
-                "effective_query": final_state.get("effective_query", initial_state["query"]),
+                "effective_query": effective_query,
                 "keywords": final_state.get("keywords", []),
-                "intents": final_state.get("intents", [QueryIntent.DATA_DISCOVERY.value]),
+                "intents": intents,
                 "last_text": response_text,
             }
 
             self.chat_history[session_id].extend([f"User: {query}", f"Assistant: {response_text}"])
             if len(self.chat_history[session_id]) > 20:
                 self.chat_history[session_id] = self.chat_history[session_id][-20:]
-            return response_text
+            trace = (
+                _build_debug_trace(
+                    final_state.get("final_results", []),
+                    effective_query,
+                    intents,
+                    1,
+                    started_at,
+                    datetime.now(timezone.utc).isoformat(),
+                )
+                if debug
+                else None
+            )
+            return response_text, trace
         except Exception as e:
             logger.error("Error in handle_chat: %s", e)
             import traceback
             logger.exception("Exception occurred in handle_chat")
-            return "I encountered an error. Please try again."
+            return "I encountered an error. Please try again.", None
