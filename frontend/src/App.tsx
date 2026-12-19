@@ -8,11 +8,15 @@ interface Message {
   type: 'user' | 'ai' | 'error';
   content: string;
   timestamp: Date;
+  debug?: Record<string, unknown>;
 }
 
 interface ChatResponse {
   response: string;
   error: boolean;
+  metadata?: {
+    debug?: Record<string, unknown>;
+  };
 }
 
 const App: React.FC = () => {
@@ -109,7 +113,8 @@ Try asking me something like:
         id: (Date.now() + 1).toString(),
         type: data.error ? 'error' : 'ai',
         content: data.response,
-        timestamp: new Date()
+        timestamp: new Date(),
+        ...(data.metadata?.debug ? { debug: data.metadata.debug } : {})
       };
 
       setMessages(prev => [...prev, aiMessage]);
@@ -137,6 +142,27 @@ Try asking me something like:
     setMessages(messages.filter(msg => msg.id === 'welcome'));
   };
 
+  const exportConversation = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      messageCount: messages.length,
+      messages: messages.map((msg) => ({
+        id: msg.id,
+        type: msg.type,
+        content: msg.content,
+        timestamp: msg.timestamp.toISOString(),
+        ...(msg.debug ? { debug: msg.debug } : {}),
+      })),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `conversation-trace-${Date.now()}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="app-container">
       <div className="main-layout">
@@ -155,6 +181,14 @@ Try asking me something like:
                 <div className={`status-dot ${isOnline ? 'online' : 'offline'}`}></div>
                 <span className="status-text">{isOnline ? 'Connected' : 'Disconnected'}</span>
               </div>
+              <button 
+                className="action-btn"
+                onClick={exportConversation}
+                title="Export conversation"
+                aria-label="Export conversation"
+              >
+                <i className="fas fa-download"></i>
+              </button>
               <button 
                 className="action-btn clear-btn" 
                 onClick={clearChat}
