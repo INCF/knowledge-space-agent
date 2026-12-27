@@ -113,8 +113,8 @@ def _is_more_query(text: str) -> Optional[int]:
         return None
     if t in {"more", "next", "continue", "more please", "show more", "keep going"}:
         return None
-    m = re.match(r"^(?:next|more|show)\s+(\d{1,3})\b", t)
-    return int(m.group(1)) if m else (None if any(w in t for w in ["more", "next", "continue"]) else None)
+    match = re.fullmatch(r"(?:next|more|show)\s+(\d{1,3})", t)
+    return int(match.group(1)) if match else None
 
 
 #  LLM calls using google.genai 
