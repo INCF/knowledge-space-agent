@@ -72,8 +72,8 @@ def global_search_datasets(query: str, page: int = 0, per_page: int = 50) -> Dic
 
 def get_cde(cde_id: str) -> Dict:
     """Get Common Data Element information"""
-    url = f"{KS_BASE}/cde/search?q={cde_id}"
-    response = requests.get(url, timeout=10)
+    url = f"{KS_BASE}/cde/search"
+    response = requests.get(url, params={"q": cde_id}, timeout=10)
     response.raise_for_status()
     return response.json()
 
