@@ -139,6 +139,7 @@ def stream_upload_vectors(index_obj):
 
 
 #  MAIN
+def main():
     """Upload vectors to existing deployed index."""
     aiplatform.init(project=PROJECT_ID, location=REGION)
     
