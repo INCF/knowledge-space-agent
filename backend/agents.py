@@ -153,8 +153,6 @@ async def call_gemini_for_keywords(query: str) -> List[str]:
         if not isinstance(k, str):
             continue
         t = k.strip()
-        if ":" in t:
-            t = t.split(":", 1)[1].strip()
         if t:
             normalized.append(t)
     return list(dict.fromkeys(normalized))[:20]
