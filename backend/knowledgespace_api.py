@@ -177,6 +177,9 @@ class KnowledgeSpaceAPI:
 
             return format_datasets_list(results)
 
+        except requests.exceptions.JSONDecodeError:
+            return "Knowledge Space API returned invalid JSON."
+
         except ValueError as e:
             return f"Input error: {e}"
 
@@ -208,6 +211,9 @@ class KnowledgeSpaceAPI:
 
             dataset = get_dataset_details(datasource_id, dataset_id)
             return format_dataset_details(dataset)
+
+        except requests.exceptions.JSONDecodeError:
+            return "Knowledge Space API returned invalid JSON."
 
         except ValueError as e:
             return f"Input error: {e}"
